@@ -583,6 +583,146 @@ describe('Search class', () => {
           [QUERY_NAMES.SFI]: undefined,
         });
       });
+
+      describe('strip option', () => {
+        test('should strip ; and : from scalar values while preserving commas when strip is true', () => {
+          result = Search.build(
+            {
+              bio: { like: ' hello; world: a, b ' },
+              name: 'John; Doe: Jr, Sr',
+            },
+            { includeSearchFields: true, logger: noOpLogger, strip: true },
+          );
+
+          expect(result).toEqual({
+            [QUERY_NAMES.SRC]: 'bio:hello world a, b;name:John Doe Jr, Sr',
+            [QUERY_NAMES.SFI]: 'bio:like;name:=',
+          });
+        });
+
+        test('should strip ;, :, and , from in, btw, and defaultCondition in/between values when strip is true', () => {
+          result = Search.build(
+            {
+              date: { btw: ['2026-01-01;00', '2026-12-31,99'] },
+              status: { in: ['act;ive', 'pen:ding', 'clo,sed'] },
+            },
+            { includeSearchFields: true, logger: noOpLogger, strip: true },
+          );
+
+          expect(result).toEqual({
+            [QUERY_NAMES.SRC]:
+              'date:2026-01-0100,2026-12-3199;status:active,pending,closed',
+            [QUERY_NAMES.SFI]: 'date:between;status:in',
+          });
+
+          const defaultInResult = Search.build(
+            { status: 'a,b;c:d' },
+            {
+              defaultCondition: CONDITIONS.IN,
+              logger: noOpLogger,
+              strip: true,
+            },
+          );
+
+          expect(defaultInResult).toEqual({
+            [QUERY_NAMES.SRC]: 'status:abcd',
+            [QUERY_NAMES.SFI]: undefined,
+          });
+        });
+
+        test('should still reject keys containing reserved delimiters when strip is true', () => {
+          let caught: unknown;
+
+          try {
+            Search.build({ 'bad:key': 'value;ok' } as never, {
+              logger: noOpLogger,
+              strip: true,
+            });
+          } catch (err) {
+            caught = err;
+          }
+
+          expect(caught).toBeInstanceOf(ParamsL5ValidationError);
+          if (caught instanceof ParamsL5ValidationError) {
+            expect(caught.issues.map((issue) => issue.field)).toEqual([
+              'search[0]',
+            ]);
+          }
+        });
+
+        test('should keep rejecting reserved delimiters in values when strip is false', () => {
+          expect(() =>
+            Search.build({ name: 'a;b' }, { logger: noOpLogger, strip: false }),
+          ).toThrow(ParamsL5ValidationError);
+        });
+
+        test.each([
+          {
+            desc: 'scalar value',
+            inputObj: { name: ' ; : ' },
+            expectedFields: ['search.name'],
+          },
+          {
+            desc: 'condition scalar value',
+            inputObj: { name: { like: ';:' } },
+            expectedFields: ['search.name'],
+          },
+          {
+            desc: 'in item',
+            inputObj: { status: { in: ['active', ';:,'] } },
+            expectedFields: ['search.status'],
+          },
+          {
+            desc: 'btw item',
+            inputObj: { date: { btw: [';:,', '2026-12-31'] } },
+            expectedFields: ['search.date'],
+          },
+        ])(
+          'should throw ParamsL5ValidationError when stripping leaves an empty $desc in strict mode',
+          ({ inputObj, expectedFields }) => {
+            let caught: unknown;
+
+            try {
+              Search.build(inputObj as never, {
+                logger: noOpLogger,
+                strip: true,
+              });
+            } catch (err) {
+              caught = err;
+            }
+
+            expect(caught).toBeInstanceOf(ParamsL5ValidationError);
+            if (caught instanceof ParamsL5ValidationError) {
+              expect(caught.issues.map((issue) => issue.field)).toEqual(
+                expectedFields,
+              );
+              expect(caught.issues.map((issue) => issue.message)).toEqual([
+                'Search: ignoring value: expected BaseValue, got empty string instead',
+              ]);
+            }
+          },
+        );
+
+        test('should drop entries or in items that become empty after stripping when strict is false', () => {
+          result = Search.build(
+            {
+              badBtw: { btw: [';:', '2026-12-31'] },
+              badScalar: ' ; : ',
+              partialIn: { in: ['active', ';:,', 'pending'] },
+              valid: 'ok;value',
+            } as never,
+            { logger, strict: false, strip: true },
+          );
+
+          expect(result).toEqual({
+            [QUERY_NAMES.SRC]: 'partialIn:active,pending;valid:okvalue',
+            [QUERY_NAMES.SFI]: undefined,
+          });
+          expect(info).toHaveBeenCalledWith(
+            'Search: ignoring value: expected BaseValue, got empty string instead',
+          );
+        });
+      });
     });
 
     describe('Search logging', () => {

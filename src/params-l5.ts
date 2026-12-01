@@ -71,6 +71,7 @@ export interface ParamsL5Options {
     readonly logLevel: LogLevel;
   };
   readonly strict?: boolean;
+  readonly strip?: boolean;
 }
 
 export type ValidateParams<TInput> = {
@@ -110,10 +111,12 @@ export class ParamsL5 {
   readonly #defaultOptions?: ParamsL5DefaultOptions;
   readonly #logger: TLogger;
   readonly #strict: boolean;
+  readonly #strip: boolean;
 
   constructor(options: ParamsL5Options = {}) {
     this.#defaultOptions = options.defaultOptions;
     this.#strict = options.strict ?? true;
+    this.#strip = options.strip ?? false;
     this.#logger = loggerFn({
       logLevel: options.logging?.logLevel,
       logger: options.logging?.logger,
@@ -165,6 +168,7 @@ export class ParamsL5 {
         includeSearchFields:
           params.includeSearchFields ??
           this.#defaultOptions?.includeSearchFields,
+        strip: this.#strip,
       }),
       SearchJoin.safe(params.searchJoin, {
         ...baseOptions,

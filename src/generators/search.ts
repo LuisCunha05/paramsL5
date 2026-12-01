@@ -105,6 +105,7 @@ export interface TSearchOptions {
   readonly includeSearchFields?: boolean;
   readonly logger?: TLogger;
   readonly strict?: boolean;
+  readonly strip?: boolean;
 }
 
 export interface TSearchResult {
@@ -123,6 +124,7 @@ interface SearchParseContext {
   readonly issues: TValidationIssue[];
   readonly log?: TLogger;
   readonly strict: boolean;
+  readonly strip: boolean;
 }
 
 const EMPTY_RESULT: TSearchResult = {
@@ -133,7 +135,9 @@ const CONDITION_VALUES: readonly unknown[] = Object.values(CONDITIONS);
 const SINGLE_CONDITION_COUNT = 1;
 const TUPLE_SIZE = 2;
 const ALL_DELIMITER_RE = /[;:,]/u;
+const ALL_DELIMITER_GLOBAL_RE = /[;:,]/gu;
 const SCALAR_DELIMITER_RE = /[;:]/u;
+const SCALAR_DELIMITER_GLOBAL_RE = /[;:]/gu;
 const DELIMITERS_ALL = ';, :, or ,';
 const DELIMITERS_PAIR = '; or :';
 
@@ -143,6 +147,13 @@ interface DelimiterCheck {
   readonly target: 'key' | 'value';
   readonly text: string;
   readonly value: unknown;
+}
+
+interface ValueResolveOptions {
+  readonly allowComma?: boolean;
+  readonly field: string;
+  readonly rawValue: TBaseValue;
+  readonly reportedValue?: unknown;
 }
 
 function hasValidDelimiters(
@@ -166,6 +177,52 @@ function hasValidDelimiters(
     value: check.value,
   });
   return false;
+}
+
+function resolveSearchValue(
+  opts: ValueResolveOptions,
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types
+  context: SearchParseContext,
+): string | undefined {
+  const formatted = formatBaseValue(opts.rawValue);
+  const reportedValue = opts.reportedValue ?? opts.rawValue;
+
+  if (context.strip) {
+    const stripPattern = opts.allowComma
+      ? SCALAR_DELIMITER_GLOBAL_RE
+      : ALL_DELIMITER_GLOBAL_RE;
+    const stripped = formatted.replace(stripPattern, '').trim();
+    if (!stripped) {
+      recordSearchIssue(
+        context,
+        {
+          field: opts.field,
+          message: msgInvalidBaseValue(QUERY_LABELS.SRC, 'empty string'),
+          value: reportedValue,
+        },
+        'info',
+      );
+      return undefined;
+    }
+    return stripped;
+  }
+
+  if (
+    !hasValidDelimiters(
+      {
+        allowComma: opts.allowComma,
+        field: opts.field,
+        target: 'value',
+        text: formatted,
+        value: reportedValue,
+      },
+      context,
+    )
+  ) {
+    return undefined;
+  }
+
+  return formatted;
 }
 
 function formatBaseValue(value: TBaseValue): string {
@@ -225,6 +282,7 @@ function buildSearchResult(
  * Under strict mode (default), top-level non-object inputs and invalid entries/options produce a `ParamsL5ValidationError`.
  * `null` and `undefined` entry values are safely skipped.
  * Set `options.strict` to `false` to drop invalid entries and fall back to defaults without throwing.
+ * Set `options.strip` to `true` to strip reserved delimiters from search values instead of rejecting them.
  *
  * @example
  * ```typescript
@@ -242,6 +300,7 @@ export class Search {
   ): TResult<TSearchResult> {
     const log = options?.logger;
     const strict = options?.strict ?? true;
+    const strip = options?.strip ?? false;
 
     if (value === undefined || value === null) {
       log?.info(msgNoValue(QUERY_LABELS.SRC));
@@ -283,6 +342,7 @@ export class Search {
         issues,
         log,
         strict,
+        strip,
       });
       if (parsed) {
         parsedEntries.push(parsed);
@@ -372,25 +432,21 @@ export class Search {
     }
 
     if (isBaseValue(rawValue)) {
-      const formatted = formatBaseValue(rawValue);
       const allowComma =
         context.defaultCondition !== CONDITIONS.IN &&
         context.defaultCondition !== CONDITIONS.BTW;
-      if (
-        !hasValidDelimiters(
-          {
-            allowComma,
-            field: `${QUERY_NAMES.SRC}.${trimmedKey}`,
-            target: 'value',
-            text: formatted,
-            value: rawValue,
-          },
-          context,
-        )
-      ) {
+      const resolved = resolveSearchValue(
+        {
+          allowComma,
+          field: `${QUERY_NAMES.SRC}.${trimmedKey}`,
+          rawValue,
+        },
+        context,
+      );
+      if (resolved === undefined) {
         return undefined;
       }
-      return [trimmedKey, formatted, context.defaultCondition];
+      return [trimmedKey, resolved, context.defaultCondition];
     }
 
     if (isObject(rawValue)) {
@@ -493,23 +549,19 @@ export class Search {
       return undefined;
     }
 
-    const formatted = formatBaseValue(rawVal);
-    if (
-      !hasValidDelimiters(
-        {
-          allowComma: true,
-          field,
-          target: 'value',
-          text: formatted,
-          value: rawVal,
-        },
-        context,
-      )
-    ) {
+    const resolved = resolveSearchValue(
+      {
+        allowComma: true,
+        field,
+        rawValue: rawVal,
+      },
+      context,
+    );
+    if (resolved === undefined) {
       return undefined;
     }
 
-    return [key, formatted, condition];
+    return [key, resolved, condition];
   }
 
   static #parseInCondition(
@@ -537,19 +589,16 @@ export class Search {
     for (const item of rawVal) {
       if (item !== null && item !== undefined) {
         if (isBaseValue(item)) {
-          const formatted = formatBaseValue(item);
-          if (
-            hasValidDelimiters(
-              {
-                field,
-                target: 'value',
-                text: formatted,
-                value: rawVal,
-              },
-              context,
-            )
-          ) {
-            validItems.push(formatted);
+          const resolved = resolveSearchValue(
+            {
+              field,
+              rawValue: item,
+              reportedValue: rawVal,
+            },
+            context,
+          );
+          if (resolved !== undefined) {
+            validItems.push(resolved);
           } else if (context.strict) {
             return undefined;
           }
@@ -612,24 +661,23 @@ export class Search {
       return undefined;
     }
 
-    const formattedItems = rawVal.map((item) => formatBaseValue(item));
-    for (const formatted of formattedItems) {
-      if (
-        !hasValidDelimiters(
-          {
-            field,
-            target: 'value',
-            text: formatted,
-            value: rawVal,
-          },
-          context,
-        )
-      ) {
+    const resolvedItems: string[] = [];
+    for (const item of rawVal) {
+      const resolved = resolveSearchValue(
+        {
+          field,
+          rawValue: item,
+          reportedValue: rawVal,
+        },
+        context,
+      );
+      if (resolved === undefined) {
         return undefined;
       }
+      resolvedItems.push(resolved);
     }
 
-    return [key, formattedItems.join(','), CONDITIONS.BTW];
+    return [key, resolvedItems.join(','), CONDITIONS.BTW];
   }
 }
 

@@ -329,6 +329,51 @@ describe('ParamsL5 class', () => {
       });
     });
 
+    describe('strip option', () => {
+      test('should strip reserved delimiters from search values when strip is true', () => {
+        const client = new ParamsL5({
+          logging: { logLevel: { error: false } },
+          strip: true,
+        });
+
+        const res = client.build({
+          search: {
+            name: 'John; Doe:',
+            status: { in: ['act,ive', 'pen;ding'] },
+          },
+        });
+
+        expect(res.search).toBe('name:John Doe;status:active,pending');
+
+        const staticRes = ParamsL5.build(
+          { search: { name: { like: 'a:b;c' } } },
+          { strip: true },
+        );
+        expect(staticRes.search).toBe('name:abc');
+      });
+
+      test('should respect strict when stripped search values become empty', () => {
+        const strictRes = ParamsL5.safe(
+          { search: { name: ';:' } },
+          { logging: { logLevel: { error: false } }, strip: true },
+        );
+        expect(strictRes.success).toBe(false);
+
+        const nonStrictRes = ParamsL5.safe(
+          { search: { name: ';:', role: 'admin;user' } },
+          {
+            logging: { logLevel: { info: false } },
+            strict: false,
+            strip: true,
+          },
+        );
+        expect(nonStrictRes.success).toBe(true);
+        if (nonStrictRes.success) {
+          expect(nonStrictRes.data.search).toBe('role:adminuser');
+        }
+      });
+    });
+
     describe('strict mode and issue aggregation', () => {
       test('should throw aggregated ParamsL5ValidationError by default (strict: true)', () => {
         const client = new ParamsL5();
