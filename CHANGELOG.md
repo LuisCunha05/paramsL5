@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.4.0] - 2026-12-01
+
+### Features
+
+- Add strip option to Search and ParamsL5
+
 ## [0.3.0] - 2026-11-19
 
 ### Bug Fixes
