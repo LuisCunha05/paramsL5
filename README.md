@@ -18,7 +18,7 @@ Requires Node.js `>=20.0.0`.
 
 ## Features
 
-- **Search**: Object-based field queries with conditions (`eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `in`, `like`, `ilike`, `btw`) and shorthand equality.
+- **Search**: Object-based field queries with conditions (`eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `in`, `like`, `ilike`, `btw`), shorthand equality, and optional reserved-delimiter stripping (`strip: true`) for search values.
 - **SearchFields**: Optional `searchFields` generation (`includeSearchFields: true`) with delimiter collision checks.
 - **SearchJoin**: Logical operator (`and` | `or`) across search fields.
 - **Filter**: Limit returned columns (`filter=id;name`).
@@ -108,6 +108,7 @@ const client = new ParamsL5({
     includeSearchFields: true,
   },
   strict: true, // default; set to false to ignore invalid entries and use fallbacks
+  strip: false, // default; set to true to strip reserved delimiters from search values
   logging: {
     logLevel: { error: true, warn: true, info: false },
   },
@@ -118,6 +119,8 @@ const params = client.build({
   orderBySortBy: { created_at: true }, // uses defaultOptions.sortBy ('desc')
 });
 ```
+
+When `strip: true` is passed to `ParamsL5` or `Search`, reserved delimiters are removed from search values (`;` and `:` for scalar values; `;`, `:`, and `,` for `in` and `between` values) and trimmed. Keys with reserved delimiters are still rejected, and values that become empty after stripping follow `strict` (`ParamsL5ValidationError` when `strict: true`, or dropped when `strict: false`).
 
 ## Safe Mode (`safe()`) & Error Handling
 
